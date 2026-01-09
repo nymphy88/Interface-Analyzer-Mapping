@@ -1,0 +1,7 @@
+{
+  "name": "Interface Structural Analyzer",
+  "description": "A high-precision UI/UX analysis tool that scans interface images to identify interactive elements, categorized for modular system building. It identifies input fields, buttons, data displays, navigation, and media containers with precise coordinates.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
