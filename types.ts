@@ -25,4 +25,8 @@ export interface AppState {
   isAnalyzing: boolean;
   result: AnalysisResult | null;
   error: string | null;
+  history: {
+    past: AnalysisResult[];
+    future: AnalysisResult[];
+  };
 }
