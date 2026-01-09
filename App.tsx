@@ -282,12 +282,24 @@ const App: React.FC = () => {
     setEditingGroupId(null);
   };
 
-  const deleteElement = (id: string) => {
-    if (!state.result || !window.confirm(`Delete "${id}"?`)) return;
-    commitResult({ ...state.result, elements: state.result.elements.filter(el => el.id !== id) });
+  const deleteElement = useCallback((id: string) => {
+    setState(prev => {
+      if (!prev.result) return prev;
+      const element = prev.result.elements.find(e => e.id === id);
+      if (element?.isLocked) return prev;
+      
+      const newElements = prev.result.elements.filter(el => el.id !== id);
+      const newResult = { ...prev.result, elements: newElements };
+      
+      return {
+        ...prev,
+        result: newResult,
+        history: { past: [...prev.history.past, JSON.parse(JSON.stringify(prev.result))], future: [] }
+      };
+    });
     if (selectedId === id) setSelectedId(null);
     setActiveMenuId(null);
-  };
+  }, [selectedId]);
 
   const assignToGroup = (elementId: string, groupName: string) => {
     if (!state.result) return;
@@ -437,6 +449,7 @@ const App: React.FC = () => {
                   onSelect={(id) => { setSelectedId(id); setActiveMenuId(null); }} 
                   onResizeUpdate={handleFinalResize}
                   onToggleLock={handleToggleLock}
+                  onDelete={deleteElement}
                   snapEnabled={isSnapEnabled}
                 />
               )}

@@ -7,6 +7,7 @@ interface OverlayManagerProps {
   onSelect: (id: string | null) => void;
   onResizeUpdate: (id: string, newBox: [number, number, number, number]) => void;
   onToggleLock: (id: string) => void;
+  onDelete: (id: string) => void;
   selectedId: string | null;
   snapEnabled?: boolean;
 }
@@ -15,6 +16,7 @@ type HandleType = 'tl' | 'tr' | 'bl' | 'br' | 't' | 'b' | 'l' | 'r' | 'move';
 
 const SNAP_THRESHOLD = 12;
 const GRID_SIZE = 10;
+const TRASH_ZONE = { ymin: 880, xmin: 880, ymax: 1000, xmax: 1000 };
 
 const getTypeColor = (type: UIElementType, isActive: boolean, isLocked: boolean) => {
   if (isActive) return 'border-cyan-400 bg-cyan-400/20 ring-2 ring-cyan-500 shadow-[0_0_25px_rgba(6,182,212,0.6)]';
@@ -35,12 +37,14 @@ export const OverlayManager: React.FC<OverlayManagerProps> = ({
   onSelect, 
   onResizeUpdate, 
   onToggleLock, 
+  onDelete,
   selectedId,
   snapEnabled = true 
 }) => {
   const [activeInteractionId, setActiveInteractionId] = useState<string | null>(null);
   const [tempBox, setTempBox] = useState<[number, number, number, number] | null>(null);
   const [snapLines, setSnapLines] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
+  const [isOverTrash, setIsOverTrash] = useState(false);
   
   const interactionRef = useRef<{
     id: string;
@@ -103,6 +107,14 @@ export const OverlayManager: React.FC<OverlayManagerProps> = ({
         xmin = Math.max(0, Math.min(targetXmin, 1000 - w));
         ymax = ymin + h;
         xmax = xmin + w;
+
+        // Check trash zone
+        const mouseX = ((e.clientX - rect.left) / rect.width) * 1000;
+        const mouseY = ((e.clientY - rect.top) / rect.height) * 1000;
+        setIsOverTrash(
+          mouseX >= TRASH_ZONE.xmin && 
+          mouseY >= TRASH_ZONE.ymin
+        );
       } else {
         switch (inter.handle) {
           case 'tl': ymin = getSnappedValue(ymin + deltaY, 'y'); xmin = getSnappedValue(xmin + deltaX, 'x'); break;
@@ -128,14 +140,19 @@ export const OverlayManager: React.FC<OverlayManagerProps> = ({
 
     const handleMouseUp = () => {
       if (interactionRef.current) {
-        const { id, currentBox } = interactionRef.current;
-        // Atomic update at the end of interaction to prevent jump back
-        onResizeUpdate(id, currentBox);
+        const { id, currentBox, type } = interactionRef.current;
+        
+        if (type === 'move' && isOverTrash) {
+          onDelete(id);
+        } else {
+          onResizeUpdate(id, currentBox);
+        }
       }
       interactionRef.current = null;
       setActiveInteractionId(null);
       setTempBox(null);
       setSnapLines({ x: [], y: [] });
+      setIsOverTrash(false);
     };
 
     window.addEventListener('mousemove', handleMouseMove);
@@ -144,7 +161,7 @@ export const OverlayManager: React.FC<OverlayManagerProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [elements, snapEnabled, onResizeUpdate]);
+  }, [elements, snapEnabled, onResizeUpdate, isOverTrash, onDelete]);
 
   const startInteraction = (e: React.MouseEvent, id: string, type: 'resize' | 'move', box: [number, number, number, number], handle?: HandleType) => {
     e.stopPropagation();
@@ -179,11 +196,30 @@ export const OverlayManager: React.FC<OverlayManagerProps> = ({
       {snapEnabled && snapLines.y.map((y, i) => <div key={`y-${i}`} className="absolute left-0 right-0 border-t border-cyan-400/60 border-dashed z-50 shadow-[0_0_10px_rgba(6,182,212,0.4)]" style={{ top: `${y / 10}%` }} />)}
       {snapEnabled && snapLines.x.map((x, i) => <div key={`x-${i}`} className="absolute top-0 bottom-0 border-l border-cyan-400/60 border-dashed z-50 shadow-[0_0_10px_rgba(6,182,212,0.4)]" style={{ left: `${x / 10}%` }} />)}
 
+      {/* Trash Bin Area */}
+      <div 
+        style={{
+          bottom: '20px',
+          right: '20px',
+          width: '80px',
+          height: '80px',
+        }}
+        className={`absolute rounded-full flex flex-col items-center justify-center transition-all duration-300 z-50 border-2
+          ${activeInteractionId && interactionRef.current?.type === 'move' ? 'opacity-100 scale-110 translate-y-0' : 'opacity-0 scale-50 translate-y-20 pointer-events-none'}
+          ${isOverTrash ? 'bg-red-500 border-white shadow-[0_0_30px_rgba(239,68,68,0.8)] scale-125' : 'bg-red-500/20 border-red-500/40 text-red-400 backdrop-blur-md'}`}
+      >
+        <i className={`fas fa-trash-alt text-2xl mb-1 ${isOverTrash ? 'animate-bounce text-white' : ''}`}></i>
+        <span className={`text-[8px] font-black uppercase tracking-tighter ${isOverTrash ? 'text-white' : 'text-red-400/60'}`}>Drop to Delete</span>
+      </div>
+
       {elements.map((el) => {
         const isInteracting = activeInteractionId === el.id;
         const [ymin, xmin, ymax, xmax] = (isInteracting && tempBox) ? tempBox : el.box_2d;
         const isSelected = selectedId === el.id;
         const isLocked = el.isLocked;
+
+        // Label position logic: if box is near the right edge, align label to the right
+        const alignRight = xmin > 700;
 
         return (
           <div
@@ -199,24 +235,41 @@ export const OverlayManager: React.FC<OverlayManagerProps> = ({
               ${isInteracting ? 'z-40 ring-2 ring-cyan-500 bg-cyan-500/10' : ''}`}
             onMouseDown={(e) => !isLocked && isSelected && startInteraction(e, el.id, 'move', el.box_2d)}
           >
-            <div className={`absolute -top-8 left-0 bg-[#0a0a0c]/95 text-[10px] px-2.5 py-1 rounded shadow-2xl whitespace-nowrap transition-all flex items-center gap-2 border border-white/20 backdrop-blur-md pointer-events-auto
+            {/* Toolbar Area */}
+            <div 
+              style={{
+                left: alignRight ? 'auto' : '0',
+                right: alignRight ? '0' : 'auto',
+              }}
+              className={`absolute -top-9 bg-[#0a0a0c]/95 text-[9px] px-1.5 py-0.5 rounded-md shadow-2xl whitespace-nowrap transition-all flex items-center gap-2 border border-white/20 backdrop-blur-md pointer-events-auto
               ${(isSelected || isInteracting) ? 'opacity-100 translate-y-[-2px] ring-1 ring-cyan-500/50 z-40' : 'opacity-0 pointer-events-none'}`}
+              onMouseDown={(e) => !isLocked && isSelected && startInteraction(e, el.id, 'move', el.box_2d)}
               onClick={(e) => e.stopPropagation()} 
             >
-              <span className={`font-black uppercase tracking-widest ${
-                el.type === 'Input_Field' ? 'text-blue-400' : 
-                el.type === 'Action_Button' ? 'text-green-400' :
-                el.type === 'Data_Display' ? 'text-purple-400' :
-                el.type === 'Navigation_Element' ? 'text-orange-400' : 'text-red-400'
-              }`}>{el.type.replace('_', ' ')}</span>
-              <span className="text-white font-bold">{el.id}</span>
+              {/* Drag Handle Icon */}
+              <div className="text-white/30 cursor-grab active:cursor-grabbing px-0.5">
+                <i className="fas fa-grip-vertical text-[8px]"></i>
+              </div>
+
+              <div className="flex items-center gap-1.5 pointer-events-none">
+                <span className={`font-black uppercase tracking-widest text-[8px] ${
+                  el.type === 'Input_Field' ? 'text-blue-400' : 
+                  el.type === 'Action_Button' ? 'text-green-400' :
+                  el.type === 'Data_Display' ? 'text-purple-400' :
+                  el.type === 'Navigation_Element' ? 'text-orange-400' : 'text-red-400'
+                }`}>{el.type.replace('_', ' ')}</span>
+                <span className="text-white font-bold opacity-80">{el.id}</span>
+              </div>
+
+              {/* Lock Button with more margin */}
               <button 
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => { e.stopPropagation(); onToggleLock(el.id); }}
-                className={`ml-1 p-1 px-1.5 rounded transition-all flex items-center gap-1.5 border
-                  ${isLocked ? 'bg-red-500/20 border-red-500/40 text-red-400' : 'bg-cyan-500/20 border-cyan-500/40 text-cyan-400'}`}
+                className={`ml-2 p-1 px-1.5 rounded transition-all flex items-center gap-1 border
+                  ${isLocked ? 'bg-red-500/20 border-red-500/40 text-red-400 shadow-inner' : 'bg-cyan-500/10 border-cyan-500/20 text-cyan-400 hover:bg-cyan-500/20'}`}
               >
-                <i className={`fas ${isLocked ? 'fa-lock' : 'fa-unlock-alt'} text-[9px]`}></i>
-                <span className="text-[8px] font-black uppercase tracking-tighter">{isLocked ? 'Locked' : 'Unlocked'}</span>
+                <i className={`fas ${isLocked ? 'fa-lock' : 'fa-unlock-alt'} text-[7px]`}></i>
+                <span className="text-[7px] font-black uppercase tracking-tighter">{isLocked ? 'Locked' : 'Unlock'}</span>
               </button>
             </div>
 
